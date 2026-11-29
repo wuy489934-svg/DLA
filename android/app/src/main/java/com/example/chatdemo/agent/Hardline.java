@@ -25,6 +25,12 @@ public final class Hardline {
     private static final Pattern REBOOT = Pattern.compile("(?i)(^|[;&|]\\s*)\\s*(reboot|shutdown|poweroff)\\b");
     private static final Pattern PM_UNINSTALL = Pattern.compile("(?i)\\bpm\\s+uninstall\\b");
     private static final Pattern WIPE = Pattern.compile("(?i)\\bwipe\\s+(data|system|all)\\b");
+    /**
+     * 系统动画缩放：关掉会让整机的过渡动画消失，属于厂商体验设置，
+     * Agent 不该为了「操作更稳 / 更快」替用户关掉（2026-11-27 真机出现过 0/0/0）。
+     */
+    private static final Pattern ANIMATION_ZERO = Pattern.compile(
+            "(?i)settings\\s+put\\s+global\\s+(window_animation_scale|transition_animation_scale|animator_duration_scale)\\s+0(?:\\.0+)?\\b");
 
     private Hardline() {}
 
@@ -48,6 +54,10 @@ public final class Hardline {
         }
         if (WIPE.matcher(lower).find()) {
             return "禁止擦除数据";
+        }
+        if (ANIMATION_ZERO.matcher(lower).find()) {
+            return "禁止把系统动画缩放设为 0：这会让整机失去过渡动画（厂商体验设置）。"
+                    + "需要关闭请让用户自己在「开发者选项」里改。";
         }
         return rmRootReason(lower);
     }

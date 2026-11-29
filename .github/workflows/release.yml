@@ -18,6 +18,9 @@ jobs:
       - name: Fetch bundled native runtimes (Node / ripgrep)
         run: bash ./scripts/fetch-native.sh
 
+      - name: Build bundled busybox (static, arm64)
+        run: bash ./scripts/build-busybox.sh
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

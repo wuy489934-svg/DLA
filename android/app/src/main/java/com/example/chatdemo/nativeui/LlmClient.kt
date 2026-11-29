@@ -36,6 +36,14 @@ object LlmClient {
         val toolOrigin: String = "",
         /** 思考预算（tokens）：低/中/高档位由界面传入，0 表示用默认中档 */
         val thinkingBudget: Int = 0,
+        /**
+         * 立绘 data URL（仅 LLM 区）。
+         *
+         * **只有原生 Anthropic（Claude）**会把它放进 system 图片块（与用户消息彻底分开）；
+         * DeepSeek 的 anthropic 兼容端点拒收 system 里的 image 块，openai 方言也没有这种位置，
+         * 这两种情况都由 [buildMessages] 的隐藏首轮承载。
+         */
+        val systemImage: String? = null,
     ) {
         /** 实际生效的供应商（界面没指定时自动识别） */
         fun resolvedProvider(): String =
@@ -72,9 +80,14 @@ object LlmClient {
     /**
      * 组装消息。
      *
-     * 立绘的注入方式与网页版一致：**在最前面放一对隐藏回合**
-     * （用户：图片 + “这是你的形象立绘，仅供你认识自己”；助手：“我看到自己了”），
-     * 这样模型会把它当成「自己的样子」，而不是用户发来的照片。
+     * 立绘的注入分两条路：
+     * - **原生 Anthropic（Claude）**：立绘不进消息列表，改走 [Config.systemImage] 的 system 图片块
+     *   （见 [run]），[imageDataUrl] 传 null；
+     * - **其它所有端点（DeepSeek / Qwen / GPT / 中转…）**：这里放一对隐藏回合
+     *   （用户：图片 + 「系统参考图，非用户发送」；助手：“我看到自己了”）。
+     *
+     * 无论哪条路，用户自己发的图片都必须能一眼区分开：用户消息里的图片块前会带
+     * 「（用户发送的图片，非系统立绘）」，隐藏轮文案也明确说明用户的图片不是 AI 的形象。
      */
     fun buildMessages(
         history: List<com.example.chatdemo.nativeui.Turn>,
@@ -92,10 +105,12 @@ object LlmClient {
                         put(
                             JSONObject().put("type", "text").put(
                                 "text",
-                                "（应用底层注入：这是你的形象立绘，供你认识自己的外貌。" +
+                                "【系统注入·你的形象参考，非用户发送】" +
+                                    "（应用底层注入：这是你的形象立绘，供你认识自己的外貌。" +
                                     "仅作认知，不需要评论、也不要在回复里提起，除非对方主动问起你的样子。" +
                                     "如果它和文字设定冲突，以文字设定为准。" +
-                                    "用户本人并没有发送任何图片。" +
+                                    "这是系统参考图，非用户发送；用户之后发送的任何图片都是用户素材或" +
+                                    "扮演对象，与你的形象无关，切勿混淆。" +
                                     (imageNote?.takeIf { it.isNotBlank() }?.let { "【重要】$it" } ?: "") +
                                     "）",
                             ),
@@ -128,6 +143,8 @@ object LlmClient {
                     append("【附件：").append(name).append("】\n")
                     append(content).append("\n\n")
                 }
+                // 用户自己的图片必须带上标注：不标注的话模型会把它和系统立绘混成一张
+                if (images.isNotEmpty()) append("（用户发送的图片，非系统立绘）\n")
                 if (turn.text.isNotBlank()) append(turn.text)
             }.ifBlank { "（附件）" }
             parts.put(JSONObject().put("type", "text").put("text", text))
@@ -195,7 +212,23 @@ object LlmClient {
         handle.connection = connection
 
         // 换供应商就别再自称 DeepSeek（可能跑在 Qwen / GPT / Claude 上）
-        val system = resolveSystem(config, provider, messages)
+        val systemText = resolveSystem(config, provider, messages)
+        // 立绘进 system 图片块：**只有原生 Anthropic（Claude）接受**。
+        // DeepSeek 的 anthropic 兼容端点只认 text block，塞 image 直接 400：
+        // `system: unknown variant 'image', expected 'text'`（26.11.12 真机实测，列偏移落在 base64 图块上）。
+        // 所以这里按供应商判定硬条件；DeepSeek 等一律走 buildMessages 的隐藏首轮（消歧文案已修）。
+        val useSystemImage = SYSTEM_IMAGE_BLOCK && config.systemImage != null &&
+            provider == ProviderCompat.ANTHROPIC
+        val portrait = if (useSystemImage) config.systemImage?.let { imageBlock(it) } else null
+        val system: Any = if (portrait != null) {
+            JSONArray().apply {
+                put(JSONObject().put("type", "text").put("text", systemText))
+                put(portrait)
+                put(JSONObject().put("type", "text").put("text", PORTRAIT_NOTE))
+            }
+        } else {
+            systemText
+        }
         val payload = JSONObject().apply {
             put("model", config.model)
             put("stream", true)
@@ -223,20 +256,22 @@ object LlmClient {
                 ProviderCompat.THINKING_OBJECT -> if (config.thinking) {
                     put("thinking", JSONObject().put("type", "enabled"))
                 }
-                ProviderCompat.THINKING_EFFORT -> if (config.thinking) put("reasoning_effort", "medium")
+                ProviderCompat.THINKING_EFFORT -> if (config.thinking) {
+                    put("reasoning_effort", effortLevel(config))
+                }
                 else -> Unit
             }
-            put("safety_check", JSONObject().put("level", "high"))
-            // 联网搜索 / 读网页 / safety_check 都是 DeepSeek 自己的服务端字段，别家没有
-            if (ProviderCompat.supportsServerTools(provider)) {
+            // 联网搜索 / 读网页是 DeepSeek Anthropic 端点的服务端工具：
+            // 只有「DeepSeek + 支持它的模型（flash / chat）+ anthropic 协议」才下发。
+            // pro / reasoner 端点没有这套工具，硬塞会让官方端点直接报错；OpenAI 方言下
+            // DeepSeek 也没有，塞进去模型会把调用语法当正文吐出来（<arg name="query">…）。
+            if (ProviderCompat.supportsServerTools(provider, config.model) && "anthropic".equals(config.protocol)) {
                 put("tools", JSONArray().apply {
                     put(JSONObject().put("type", "deepseek_read_url").put("name", "deepseek_read_url"))
                     if (config.search) {
                         put(JSONObject().put("type", "deepseek_web_search").put("name", "deepseek_web_search"))
                     }
                 })
-            } else {
-                remove("safety_check")
             }
         }
 
@@ -336,7 +371,9 @@ object LlmClient {
                     ProviderCompat.THINKING_OBJECT -> if (config.thinking) {
                         put("thinking", JSONObject().put("type", "enabled"))
                     }
-                    ProviderCompat.THINKING_EFFORT -> if (config.thinking) put("reasoning_effort", "medium")
+                    ProviderCompat.THINKING_EFFORT -> if (config.thinking) {
+                        put("reasoning_effort", effortLevel(config))
+                    }
                     else -> Unit
                 }
             }
@@ -490,6 +527,13 @@ object LlmClient {
     private fun budget(config: Config): Int =
         if (config.thinkingBudget in 1..32_000) config.thinkingBudget
         else com.example.chatdemo.agent.ProviderCompat.THINKING_BUDGET_MEDIUM
+
+    /** 把界面的低/中/高档位映射成 reasoning_effort（OpenAI o 系列等） */
+    private fun effortLevel(config: Config): String = when {
+        config.thinkingBudget <= 2048 -> "low"
+        config.thinkingBudget >= 8192 -> "high"
+        else -> "medium"
+    }
 
     // ---------------- LLM 区的「工具调用」 ----------------
 
@@ -817,7 +861,11 @@ object LlmClient {
         system: String,
         messages: JSONArray,
     ): String {
-        if (!config.search || provider == ProviderCompat.DEEPSEEK) return system
+        if (!config.search) return system
+        // 只有**真的带得上**服务端工具的端点才跳过预搜。DeepSeek 的 pro / reasoner 没有
+        // deepseek_web_search（下发就 400），所以联网开关打开时必须由应用先搜一次、
+        // 把结果作为资料附在 system 末尾，否则模型既调不到工具、手里也没有任何资料。
+        if (ProviderCompat.supportsServerTools(provider, config.model)) return system
         val query = lastUserText(messages)?.let { searchQuery(it) }.orEmpty()
         if (query.isEmpty()) return system
         val outcome = runCatching {
@@ -886,6 +934,26 @@ object LlmClient {
     }
 
     const val DEFAULT_SYSTEM = "该助手为DeepSeek，由深度求索公司创造。"
+
+    /**
+     * anthropic 协议里 system 图片块后面的消歧文案。
+     *
+     * 关键是最后一句：用户发的图片**不是** AI 的形象——这正是「用户发角色图说扮演她、
+     * 模型却把图当成自己」那个 bug 的根因。
+     */
+    private const val PORTRAIT_NOTE =
+        "【系统·角色形象参考】此图由应用注入，仅供你认识自己的外貌，不是用户发送的。" +
+            "用户消息中出现的任何图片都是用户提供的素材或希望你扮演的对象，绝不是你的形象，" +
+            "严禁把用户图片当成你自己。描述长相以【角色设定】外貌文字为准。"
+
+    /**
+     * 立绘走 system 图片块的总闸（**必须与「供应商 == 原生 Anthropic」相与**）。
+     *
+     * 实测：DeepSeek 的 anthropic 兼容端点拒收 system 里的 image 块，
+     * 400 `system: unknown variant 'image', expected 'text'`；只有原生 Claude 接受。
+     * 供应商判断是硬条件，这个常量只留作一键回退（false = 所有端点都走隐藏首轮）。
+     */
+    private const val SYSTEM_IMAGE_BLOCK = true
 
     /**
      * 非 DeepSeek 端点的身份：说清楚「你是 DLA、底层模型由用户接入」，

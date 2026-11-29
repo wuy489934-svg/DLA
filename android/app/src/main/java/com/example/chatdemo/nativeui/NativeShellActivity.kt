@@ -435,6 +435,7 @@ private fun screenKey(screen: Screen): String = when (screen) {
     Screen.Home -> "home"
     Screen.Settings -> "settings"
     Screen.Advanced -> "advanced"
+    Screen.Persona -> "persona"
     is Screen.Chat -> "chat:" + screen.id
     is Screen.Zone -> "zone:" + screen.mode
 }
@@ -444,6 +445,7 @@ private fun screenFromKey(key: String): Screen? = when {
     key == "home" -> Screen.Home
     key == "settings" -> Screen.Settings
     key == "advanced" -> Screen.Advanced
+    key == "persona" -> Screen.Persona
     key.startsWith("zone:") -> Screen.Zone(key.removePrefix("zone:"))
     key.startsWith("chat:") -> key.removePrefix("chat:").takeIf { it.isNotBlank() }?.let { Screen.Chat(it) }
     else -> null
@@ -503,6 +505,8 @@ private sealed interface Screen {
     data class Chat(val id: String) : Screen
     data object Settings : Screen
     data object Advanced : Screen
+    /** 角色设定独立页：从会话顶栏的角色芯片进来，返回就回到那个会话 */
+    data object Persona : Screen
 }
 
 /** 从 intent 进来的一段文字：内容、是否立刻发送、目标分区。 */
@@ -612,7 +616,9 @@ private fun NativeApp(
         // 整条路径都记下来：重启后返回层级与上一页的分区、会话都不变
         ChatEngine.lastStack = stack.joinToString(">") { screenKey(it) }
         // 兼容旧字段：只记「基础页」，设置/高级设置是弹层
-        val base = stack.lastOrNull { it !is Screen.Settings && it !is Screen.Advanced } ?: Screen.Home
+        val base = stack.lastOrNull {
+            it !is Screen.Settings && it !is Screen.Advanced && it !is Screen.Persona
+        } ?: Screen.Home
         ChatEngine.lastScreen = screenKey(base)
     }
 
@@ -691,6 +697,7 @@ private fun NativeApp(
                     is Screen.Chat -> ChatScreen(
                         onBack = { goBack() },
                         onSettings = { push(Screen.Settings) },
+                        onPersona = { push(Screen.Persona) },
                     )
                     is Screen.Settings -> SettingsScreen(
                         // 从会话页进设置：返回要回到会话，不能关掉会话、更不能弹回首页
@@ -702,6 +709,7 @@ private fun NativeApp(
                     is Screen.Advanced -> AdvancedSettingsScreen(
                         onBack = { goBack() },
                     )
+                    is Screen.Persona -> PersonaScreen(onBack = { goBack() })
                 }
             }
         }
@@ -1156,9 +1164,20 @@ private fun collectRoundGroups(blocks: List<Block>): List<RoundGroup> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
+private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit, onPersona: () -> Unit) {
     val open by ChatEngine.open.collectAsState()
     val current = open
+    // 顶栏角色芯片：显示当前生效的角色名（会话级 > 全局默认），点击进角色设定页。
+    // 三重依赖缺一个都会「保存后返回仍显示旧名」：
+    //   · personaRevision —— 全局设定在 prefs 里，不是 snapshot 状态，只能靠计数通知；
+    //   · current?.id —— 切会话；
+    //   · sessionOverride —— 会话级覆盖是 snapshot map，组合期直接读一次，
+    //     保存写入后本帧就失效（以前只 remember(revision) 会滞后一拍）。
+    val personaRevision by ChatEngine.personaRevision.collectAsState()
+    val sessionOverride = ChatEngine.sessionPersonaProfile()
+    val personaName = remember(personaRevision, current?.id, sessionOverride) {
+        ChatEngine.effectivePersonaProfile().name.trim()
+    }
     // 打开会话时恢复输入框草稿：空会话靠它保留全貌
     var input by remember(current?.id) { mutableStateOf(current?.draftInput.orEmpty()) }
     val listState = rememberLazyListState()
@@ -1279,10 +1298,60 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         }
     }
 
+    // 沉浸模式：只对 LLM 区；状态按会话 id 用 rememberSaveable 承载，
+    // 进程重启能恢复，但**不写进会话文件**（不改会话存储 schema）。
+    val immersiveAvailable = current?.mode == "llm"
+    var immersive by rememberSaveable(current?.id) { mutableStateOf(false) }
+    // 系统返回先退出沉浸，再退会话（外层 NativeApp 的返回栈兜底）
+    BackHandler(enabled = immersive && immersiveAvailable) { immersive = false }
+    // 快捷指令条：LLM 区、非生成中、会话里已有至少一条 assistant 回答、偏好开启
+    val quickChipsVisible = immersiveAvailable &&
+        current?.streaming != true &&
+        ChatEngine.quickChipsEnabled &&
+        messages.any { it.role == "assistant" }
+
+    // 发送只有这一条路径：Composer 的发送按钮和快捷指令条都走它（不新写发送逻辑）
+    fun submit(text: String) {
+        if (current?.streaming == true) return
+        if (text.isEmpty() && pendingAttachments.isEmpty()) return
+        ChatEngine.send(text, pendingAttachments)
+        input = ""
+        pendingAttachments = emptyList()
+    }
+
+    /**
+     * 图片成角（快捷）：对附件里这张图跑一次「图片分析」，
+     * 把结果存成**这个会话**的角色（外貌文字 + 立绘），不动全局设定。
+     */
+    var personaBusy by remember(current?.id) { mutableStateOf(false) }
+    fun personaFromImage(dataUrl: String) {
+        val id = ChatEngine.currentSessionId() ?: return
+        if (personaBusy) return
+        personaBusy = true
+        scope.launch {
+            // 以这个会话现有的角色为底稿（没有就以全局为底稿），AI 只补空字段
+            val base = ChatEngine.sessionPersonaProfile() ?: ChatEngine.personaProfile
+            val result = ChatEngine.draftPersona(ChatEngine.PersonaDraftMode.IMAGE, dataUrl, base)
+            personaBusy = false
+            result.onSuccess { draft ->
+                val (merged, written) = base.mergeMissing(draft.profile)
+                ChatEngine.setSessionPersona(id, if (written.isEmpty()) base else merged, dataUrl)
+                Toast.makeText(context, Lang.t("已设为本会话角色"), Toast.LENGTH_SHORT).show()
+            }.onFailure { failure ->
+                Toast.makeText(
+                    context,
+                    failure.message ?: Lang.t("图片分析失败"),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
     Scaffold(
         containerColor = DlaColors.Background,
         topBar = {
-            TopAppBar(
+            // 沉浸模式把整条顶栏让位（返回 / 标题 / 模型胶囊 / 设置都不画）
+            if (!(immersive && immersiveAvailable)) TopAppBar(
                 title = {
                     Column {
                         Text(
@@ -1306,6 +1375,31 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     IconButton(onClick = onBack) { Text("←", color = modeAccent(current?.mode), fontSize = 19.sp) }
                 },
                 actions = {
+                    if (immersiveAvailable) {
+                        // 角色芯片放在沉浸按钮旁：一眼看到「这个会话是谁在演」，点一下直接改
+                        Text(
+                            personaName.ifEmpty { Lang.t("默认角色") },
+                            color = DlaColors.Mint,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .widthIn(max = 96.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(DlaColors.Surface)
+                                .clickable { onPersona() }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                        Text(
+                            Lang.t("沉浸"),
+                            color = DlaColors.TextDim,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { immersive = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
                     IconButton(onClick = onSettings) { Text("⚙", fontSize = 17.sp, color = DlaColors.TextDim) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -1322,7 +1416,10 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding(),
         ) {
-            ModelEffortPill(current?.mode) { showModelDialog = true }
+            // 沉浸模式下模型胶囊也一起收起（顶栏已经整条隐藏）
+            if (!(immersive && immersiveAvailable)) {
+                ModelEffortPill(current?.mode) { showModelDialog = true }
+            }
             if (showModelDialog) {
                 ModelEffortDialog(
                     onDismiss = { showModelDialog = false },
@@ -1409,6 +1506,22 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                         }
                     }
                 }
+                // 沉浸模式：右上角只留一个小浮动按钮，其余界面全部让给对话
+                if (immersive && immersiveAvailable) {
+                    Text(
+                        Lang.t("退出沉浸"),
+                        color = DlaColors.Text,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DlaColors.Surface.copy(alpha = 0.92f))
+                            .clickable { immersive = false }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
             }
 
             current?.error?.let { error ->
@@ -1450,6 +1563,11 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                 )
             }
 
+            // 快捷指令条：点一下就把固定指令按正常发送路径发出去（不新写发送逻辑）
+            if (quickChipsVisible) {
+                QuickCommandChips(modeAccent(current?.mode)) { instruction -> submit(instruction) }
+            }
+
             Composer(
                 value = input,
                 enabled = current != null,
@@ -1460,14 +1578,7 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     input = it
                     ChatEngine.updateDraft(it)
                 },
-                onSend = {
-                    val text = input.trim()
-                    if (text.isNotEmpty() || pendingAttachments.isNotEmpty()) {
-                        ChatEngine.send(text, pendingAttachments)
-                        input = ""
-                        pendingAttachments = emptyList()
-                    }
-                },
+                onSend = { submit(input.trim()) },
                 onStop = { ChatEngine.stop() },
                 onPreview = { previewTarget = it },
                 onPickCamera = {
@@ -1497,6 +1608,8 @@ private fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                 onRemoveAttachment = { index ->
                     pendingAttachments = pendingAttachments.filterIndexed { i, _ -> i != index }
                 },
+                imageAsPersona = current?.mode == "llm",
+                onImageAsPersona = { dataUrl -> personaFromImage(dataUrl) },
             )
         }
     }
@@ -2005,6 +2118,10 @@ private fun EditMessageDialog(
 
 @Composable
 private fun DraftMessage(open: ChatEngine.Open) {
+    // 流式阶段就清理：DeepSeek 偶尔在正文/思考里吐 <ds_safety> / <|end_of_search|>，
+    // 等收尾再清会让用户先看到一屏控制标签。
+    val draftText = ModelTextSanitizer.clean(open.draftText)
+    val draftThinking = ModelTextSanitizer.clean(open.draftThinking)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2022,8 +2139,9 @@ private fun DraftMessage(open: ChatEngine.Open) {
         val groups = remember(open.draftThinkingRounds, open.draftTools) {
             val byRound = java.util.TreeMap<Int, MutableList<Block>>()
             open.draftThinkingRounds.forEach { (round, section) ->
-                if (section.isNotBlank()) {
-                    byRound.getOrPut(round) { ArrayList() } += Block.Thinking(section, null, round)
+                val cleaned = ModelTextSanitizer.clean(section)
+                if (cleaned.isNotBlank()) {
+                    byRound.getOrPut(round) { ArrayList() } += Block.Thinking(cleaned, null, round)
                 }
             }
             open.draftTools.forEach { tool ->
@@ -2051,24 +2169,24 @@ private fun DraftMessage(open: ChatEngine.Open) {
                 messageId = "draft",
                 onCopy = {},
             )
-        } else if (open.draftThinking.isNotBlank()) {
-            ThinkingCard(open.draftThinking, null)
+        } else if (draftThinking.isNotBlank()) {
+            ThinkingCard(draftThinking, null)
         }
-        if (open.draftThinking.isBlank() && open.draftThinkingRounds.isEmpty() &&
-            open.draftText.isBlank() && open.draftTools.isEmpty()
+        if (draftThinking.isBlank() && open.draftThinkingRounds.isEmpty() &&
+            draftText.isBlank() && open.draftTools.isEmpty()
         ) {
             TypingDots()
         }
-        if (open.draftText.isNotBlank()) {
+        if (draftText.isNotBlank()) {
             Text(
-                text = open.draftText,
+                text = draftText,
                 color = DlaColors.Text,
                 fontSize = 15.sp,
                 lineHeight = 24.sp,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (open.draftText.isBlank() && open.draftTools.isEmpty()) {
+        if (draftText.isBlank() && open.draftTools.isEmpty()) {
             TypingDots()
         }
     }
@@ -2278,6 +2396,47 @@ private fun ToggleChip(label: String, active: Boolean, accent: Color, onToggle: 
     )
 }
 
+/**
+ * LLM 区输入栏上方的快捷指令条。
+ *
+ * 五个固定指令都明确指向「上一条回答」，点一下 = 原样发出去：
+ * 走 ChatScreen 里与发送按钮共用的 submit()，不另造一套发送逻辑。
+ * 只由 ChatScreen 在「LLM 区 + 非生成中 + 已有回答 + 偏好开启」时组合出来。
+ */
+@Composable
+private fun QuickCommandChips(accent: Color, onPick: (String) -> Unit) {
+    val commands = listOf(
+        Lang.t("继续") to Lang.t("接着上一条回答继续讲，不要重复已经写过的内容。"),
+        Lang.t("换个说法") to Lang.t("把上一条回答换个说法重新讲一遍，意思不变、表达更顺。"),
+        Lang.t("总结上文") to Lang.t("用要点总结上一条回答的核心结论。"),
+        Lang.t("翻译成英文") to Lang.t("把上一条回答翻译成英文，保留原有结构与细节。"),
+        Lang.t("扩写上一条") to Lang.t("把上一条回答扩写得更详细，补上例子和过渡，不要改变原意。"),
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        commands.forEach { (label, instruction) ->
+            Text(
+                label,
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DlaColors.Surface)
+                    .clickable { onPick(instruction) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
 // ---------------- 设置：对话与人设 ----------------
 
 @Composable
@@ -2290,6 +2449,11 @@ private fun ConversationSettings() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingSwitch(Lang.t("深度思考（LLM / Agent 区）"), thinking) { thinking = it; ChatEngine.thinking = it }
         SettingSwitch(Lang.t("联网搜索（LLM 区）"), search) { search = it; ChatEngine.search = it }
+        var quickChips by remember { mutableStateOf(ChatEngine.quickChipsEnabled) }
+        SettingSwitch(Lang.t("快捷指令条（LLM 区，输入栏上方）"), quickChips) {
+            quickChips = it
+            ChatEngine.quickChipsEnabled = it
+        }
         // DeepSeek 官方搜索/抓取专用 Key：与聊天模型无关，配了就两个区都走官方付费渠道
         var toolKey by remember { mutableStateOf(ChatEngine.toolKey) }
         var keyVisible by remember { mutableStateOf(false) }
@@ -2510,13 +2674,80 @@ internal fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) 
     }
 }
 
+/**
+ * 角色设定独立页（LLM 区顶栏的角色芯片进来）。
+ *
+ * 复用设置页里的 [PersonaSettings] 一份实现，只是多一层顶栏与返回；
+ * 返回按页面栈弹回进来时的那个会话。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PersonaScreen(onBack: () -> Unit) {
+    Scaffold(
+        containerColor = DlaColors.Background,
+        topBar = {
+            TopAppBar(
+                title = { Text(Lang.t("角色设定"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Text("←", color = DlaColors.Mint, fontSize = 19.sp) }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = DlaColors.Background,
+                    titleContentColor = DlaColors.Text,
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
+            PersonaSettings()
+        }
+    }
+}
+
+/** 作用范围切换用的小胶囊（本会话 / 全局默认） */
+@Composable
+private fun ScopeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (selected) DlaColors.Background else DlaColors.TextDim,
+        fontSize = 12.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) DlaColors.Mint else DlaColors.Surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
 @Composable
 private fun PersonaSettings() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var profile by remember { mutableStateOf(ChatEngine.personaProfile) }
+    // 作用范围：本会话 / 全局默认。没有打开的会话时只能改全局（没有「本会话」可写）
+    val sessionId = ChatEngine.currentSessionId()
+    val sessionMode = sessionId != null
+    var sessionScope by remember { mutableStateOf(sessionMode) }
+    // 编辑草稿按范围取值：本会话没有自己的设定 / 立绘时，以全局为底稿，改完落成会话级
+    var profile by remember(sessionScope, sessionId) {
+        mutableStateOf(
+            if (sessionScope) ChatEngine.sessionPersonaProfile() ?: ChatEngine.personaProfile
+            else ChatEngine.personaProfile,
+        )
+    }
     var mirror by remember { mutableStateOf(ChatEngine.mirrorMode) }
-    var hasImage by remember { mutableStateOf(ChatEngine.personaImage != null) }
+    var hasImage by remember(sessionScope, sessionId) {
+        mutableStateOf(
+            if (sessionScope) ChatEngine.sessionPortrait() != null else ChatEngine.personaImage != null,
+        )
+    }
     var loading by remember { mutableStateOf<ChatEngine.PersonaDraftMode?>(null) }
     var pending by remember { mutableStateOf<ChatEngine.PersonaDraft?>(null) }
     var pendingMode by remember { mutableStateOf<ChatEngine.PersonaDraftMode?>(null) }
@@ -2526,17 +2757,31 @@ private fun PersonaSettings() {
     var expanded by remember { mutableStateOf(setOf("核心身份")) }
     var confirmClear by remember { mutableStateOf(false) }
 
+    /** 按所选范围写文字设定：本会话 → 会话 JSON，全局 → 偏好 */
     fun save(next: PersonaProfile = profile) {
-        ChatEngine.personaProfile = next
         profile = next
+        if (sessionScope && sessionId != null) {
+            ChatEngine.setSessionPersona(sessionId, next, ChatEngine.sessionPortrait())
+        } else {
+            ChatEngine.personaProfile = next
+        }
+    }
+
+    /** 按所选范围写立绘：本会话 → 会话 JSON（文字设定一起落，免得改过的内容丢），全局 → 偏好 */
+    fun saveImage(dataUrl: String?) {
+        if (sessionScope && sessionId != null) {
+            ChatEngine.setSessionPersona(sessionId, profile, dataUrl)
+        } else {
+            ChatEngine.personaImage = dataUrl
+        }
+        hasImage = dataUrl != null
     }
 
     val portraitPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             val data = Attachments.dataUrl(context, uri)
             if (data != null) {
-                ChatEngine.personaImage = data
-                hasImage = true
+                saveImage(data)
                 hint = Lang.t("立绘已保存；它会让 AI 对角色的把握更强")
             } else {
                 error = Lang.t("没有读到图片")
@@ -2555,7 +2800,7 @@ private fun PersonaSettings() {
                 hint = null
                 loading = ChatEngine.PersonaDraftMode.IMAGE
                 scope.launch {
-                    val result = ChatEngine.draftPersona(ChatEngine.PersonaDraftMode.IMAGE, data)
+                    val result = ChatEngine.draftPersona(ChatEngine.PersonaDraftMode.IMAGE, data, profile)
                     loading = null
                     result.onSuccess { draft ->
                         pending = draft
@@ -2576,6 +2821,32 @@ private fun PersonaSettings() {
             fontSize = 11.sp,
             lineHeight = 16.sp,
         )
+
+        // 作用范围：本会话只影响当前这个对话；全局是其它会话的兜底
+        if (sessionMode) {
+            Text(Lang.t("作用范围"), color = DlaColors.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScopeChip(Lang.t("本会话"), sessionScope) { sessionScope = true }
+                ScopeChip(Lang.t("全局默认"), !sessionScope) { sessionScope = false }
+            }
+            Text(
+                if (sessionScope) {
+                    Lang.t("改动只作用于当前会话；其它会话继续使用全局默认角色。清空后本会话回落到全局。")
+                } else {
+                    Lang.t("改动作用于所有没有单独设置角色的会话；已经设过会话级角色的不受影响。")
+                },
+                color = DlaColors.TextDim,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+        } else {
+            Text(
+                Lang.t("当前没有打开的会话：这里改的是全局默认角色。"),
+                color = DlaColors.TextDim,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+        }
 
         PersonaProfile.GROUPS.forEach { group ->
             val open = expanded.contains(group.title)
@@ -2650,7 +2921,7 @@ private fun PersonaSettings() {
                     hint = null
                     loading = ChatEngine.PersonaDraftMode.FILL
                     scope.launch {
-                        val result = ChatEngine.draftPersona(ChatEngine.PersonaDraftMode.FILL)
+                        val result = ChatEngine.draftPersona(ChatEngine.PersonaDraftMode.FILL, base = profile)
                         loading = null
                         result.onSuccess { draft ->
                             pending = draft
@@ -2685,10 +2956,7 @@ private fun PersonaSettings() {
                 Text(if (hasImage) Lang.t("更换立绘") else Lang.t("上传立绘"), color = DlaColors.Mint)
             }
             if (hasImage) {
-                TextButton(onClick = {
-                    ChatEngine.personaImage = null
-                    hasImage = false
-                }) { Text(Lang.t("移除立绘"), color = DlaColors.TextDim) }
+                TextButton(onClick = { saveImage(null) }) { Text(Lang.t("移除立绘"), color = DlaColors.TextDim) }
             }
         }
         Text(
@@ -2805,8 +3073,7 @@ private fun PersonaSettings() {
                     if (pendingMode == ChatEngine.PersonaDraftMode.IMAGE && pendingImage != null) {
                         TextButton(onClick = {
                             save(merged)
-                            ChatEngine.personaImage = pendingImage
-                            hasImage = true
+                            saveImage(pendingImage)
                             pending = null
                             hint = Lang.t("已应用，并把这张图设为立绘")
                         }) { Text(Lang.t("应用并设为立绘"), color = DlaColors.Warm) }
@@ -2835,6 +3102,9 @@ private fun Composer(
     onPickImage: () -> Unit,
     onPickFiles: () -> Unit,
     onRemoveAttachment: (Int) -> Unit,
+    /** 仅 LLM 区：附件里有图片时显示「设为本会话角色」 */
+    imageAsPersona: Boolean = false,
+    onImageAsPersona: (String) -> Unit = {},
 ) {
     var attachMenuOpen by remember { mutableStateOf(false) }
     Column(
@@ -2843,6 +3113,19 @@ private fun Composer(
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .navigationBarsPaddingCompat(),
     ) {
+        // 图片成角：把待发的图片直接变成「本会话角色」的立绘（外貌由 AI 看图补全）
+        if (imageAsPersona) {
+            val source = attachments.firstOrNull {
+                it.kind == Documents.KIND_IMAGE && it.dataUrl != null
+            }?.dataUrl
+            if (source != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { onImageAsPersona(source) }) {
+                        Text(Lang.t("设为本会话角色"), color = DlaColors.Warm, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
         if (attachments.isNotEmpty()) {
             Row(
                 modifier = Modifier

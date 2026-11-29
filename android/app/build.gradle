@@ -13,8 +13,8 @@ if (hasReleaseKey) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
-def dlaVersionCode = (findProperty('dlaVersionCode') ?: '62').toString().toInteger()
-def dlaVersionName = (findProperty('dlaVersionName') ?: '26.11.4').toString()
+def dlaVersionCode = (findProperty('dlaVersionCode') ?: '66').toString().toInteger()
+def dlaVersionName = (findProperty('dlaVersionName') ?: '26.11.12').toString()
 
 // Python 运行时（Chaquopy）：构建机上的 Python 必须与 chaquopy.version 的主次版本一致。
 // 本机默认用 DSH 自带的 3.12；可用 -PdlaBuildPython=… / -PdlaPythonVersion=… 覆盖。
@@ -94,7 +94,8 @@ android {
 
     packaging {
         resources {
-            excludes += ['META-INF/LICENSE*', 'META-INF/NOTICE*']
+            excludes += ['META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/DEPENDENCIES',
+                         'META-INF/INDEX.LIST', 'META-INF/*.txt']
         }
         // 内置的 node / ripgrep 需要在 nativeLibraryDir 里被 exec，
         // 只有 extractNativeLibs=true 才会把 lib/*.so 解压到那里。
@@ -118,6 +119,13 @@ dependencies {
     // Shizuku：免 root 的 shell 后端（uid 2000），用于 pm/am/settings 这类特权命令
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
+
+    // 内置 git / SSH：纯 Java（JGit + Apache MINA sshd），不依赖 Termux 或外部二进制
+    implementation 'org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r'
+    implementation 'org.apache.sshd:sshd-core:2.14.0'
+    implementation 'org.apache.sshd:sshd-sftp:2.14.0'
+    // slf4j 的 no-op 绑定：JGit / sshd 只打日志，不需要真正落盘
+    implementation 'org.slf4j:slf4j-nop:2.0.13'
 
     // 原生 UI：Compose 外壳（唯一界面）
     implementation platform('androidx.compose:compose-bom:2024.09.03')

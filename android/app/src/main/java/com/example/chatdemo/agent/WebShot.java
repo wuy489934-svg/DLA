@@ -68,8 +68,9 @@ public final class WebShot {
             return new JSONObject()
                     .put("name", NAME)
                     .put("description",
-                            "把本地 HTML 文件渲染成截图并返回图片与保存路径，用来检查自己生成的网页"
-                                    + "（排版 / CSS / Canvas 动画）。不会打开浏览器、不会切换前台应用；"
+                            "网页截图 / 网页截屏：把本地 HTML 文件渲染成截图并返回图片与保存路径，"
+                                    + "用来检查自己生成的网页（排版 / CSS / Canvas 动画）。"
+                                    + "不会打开浏览器、不会切换前台应用；"
                                     + "DLA 必须在前台（用户正开着 DLA），否则会返回明确错误。"
                                     + "截图同时保存到 /sdcard/Download/DLA-web-shots/。")
                     .put("input_schema", new JSONObject()

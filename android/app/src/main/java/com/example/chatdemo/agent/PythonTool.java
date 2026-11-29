@@ -71,7 +71,8 @@ public final class PythonTool {
         Thread worker = new Thread(() -> {
             try {
                 PyObject module = Python.getInstance().getModule("dla_runner");
-                holder[0] = module.callAttr("run", code, cwd, timeout).toString();
+                holder[0] = module.callAttr("run", code, cwd, timeout,
+                        RuntimeEnv.pySite(context).getAbsolutePath()).toString();
             } catch (Throwable error) {
                 Log.w(TAG, "python run failed", error);
                 try {

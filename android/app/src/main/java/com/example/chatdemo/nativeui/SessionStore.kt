@@ -151,6 +151,29 @@ class SessionStore(context: Context) {
     }
 
     /**
+     * 会话级角色（设定 + 立绘）：写进这个会话自己的 JSON。
+     *
+     * 两个字段都是可选的——传 null / 空串就是把这一项「退回全局默认」，
+     * 不会写空对象进去。旧会话没有这两个字段，读取时自然回落，无需迁移。
+     */
+    fun savePersona(sessionId: String, mode: String, profile: PersonaProfile?, image: String?) {
+        ensure(sessionId, mode)
+        val json = read(sessionId) ?: return
+        if (profile != null && !profile.isEmpty()) {
+            json.put("personaProfile", profile.toJson())
+        } else {
+            json.remove("personaProfile")
+        }
+        if (!image.isNullOrBlank()) {
+            json.put("personaImage", image)
+        } else {
+            json.remove("personaImage")
+        }
+        json.put("updatedAt", System.currentTimeMillis())
+        write(sessionId, json)
+    }
+
+    /**
      * 给 Agent 的历史上下文。
      *
      * 之前每次运行只发一条「当前用户消息」，所以到步数上限后点「继续」，

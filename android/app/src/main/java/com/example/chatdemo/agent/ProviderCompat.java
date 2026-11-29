@@ -209,9 +209,31 @@ public final class ProviderCompat {
         return false;
     }
 
-    /** DeepSeek 的服务端工具（联网搜索 / 读网页）只有它自己有 */
+    /**
+     * 单参旧重载：模型未知时一律当作「不支持服务端工具」。
+     *
+     * 这是保守方向：少下发工具最多是模型不去搜，多下发会让官方端点直接 400。
+     * 新调用点请传 model（见下面的双参版本）。
+     */
     public static boolean supportsServerTools(String provider) {
-        return DEEPSEEK.equals(provider);
+        return supportsServerTools(provider, "");
+    }
+
+    /**
+     * DeepSeek 的服务端工具（联网搜索 / 读网页）只有它自己有，**而且只有 flash / chat 支持**。
+     *
+     * pro / reasoner 端点没有 deepseek_web_search / deepseek_read_url：一旦下发，官方端点
+     * 直接报错（界面只看到一条 400）。所以这里必须看模型名，不能只看供应商。
+     */
+    public static boolean supportsServerTools(String provider, String model) {
+        if (!DEEPSEEK.equals(provider)) {
+            return false;
+        }
+        String name = model == null ? "" : model.toLowerCase();
+        if (name.contains("pro") || name.contains("reasoner")) {
+            return false;
+        }
+        return name.startsWith("deepseek-flash") || name.startsWith("deepseek-chat");
     }
 
     /** 开思考时的参数写法；协议不同写法不同 */
@@ -226,8 +248,36 @@ public final class ProviderCompat {
         if (QWEN.equals(provider)) return THINKING_ENABLE;
         if (ZHIPU.equals(provider) || MOONSHOT.equals(provider)) return THINKING_OBJECT;
         if (OPENAI.equals(provider)) return THINKING_EFFORT;
-        if (DEEPSEEK.equals(provider)) return THINKING_OBJECT;
+        // DeepSeek 的 OpenAI 方言没有思考参数；官方端点自己控制，不受界面档位影响
+        if (DEEPSEEK.equals(provider)) return THINKING_NONE;
         return THINKING_NONE;
+    }
+
+    /**
+     * 思考预算（tokens）→ 档位标签（low / medium / high）。
+     *
+     * Agent 区把界面的「低 / 中 / 高」折算成 token 预算传进来，这里再折回各家
+     * API 认识的档位写法（reasoning_effort），保证界面档位和请求参数一致。
+     * 边界与界面的 2K / 4K / 8K 对齐：≤2048 低、≥8192 高，其余按中。
+     */
+    public static String effortLabel(int budget) {
+        if (budget <= 2048) return "low";
+        if (budget >= 8192) return "high";
+        return "medium";
+    }
+
+    /**
+     * 思考预算（tokens）→ 客户端看门狗字符基准（low 6K / medium 12K / high 24K）。
+     *
+     * 服务端预算只对「支持该参数的端点」有效；DeepSeek 这类协议不能下发预算，
+     * 靠这个字符基准让档位在 Agent 区仍然真实生效：想过头会被本轮中止，
+     * 下一轮照常带思考开始（不是整个任务关思考）。
+     */
+    public static int thinkingCharBase(int budget) {
+        String effort = effortLabel(budget);
+        if ("low".equals(effort)) return 6_000;
+        if ("high".equals(effort)) return 24_000;
+        return 12_000;
     }
 
     /**

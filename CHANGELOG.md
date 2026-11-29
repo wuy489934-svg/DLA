@@ -8,6 +8,25 @@
 > **Termux 集成已在 2.2 整体删除，不是可选后端**；3.5.0 之后的版本（3.6.0 / 26.11.4）都与 Termux 无关。
 > 下文 1.4.x / 2.x 的 Termux 条目只是历史记录。
 
+## 26.11.12
+
+- 会话级角色：人设/立绘按会话绑定，全局默认兜底，旧会话惰性迁移；角色设定页作用范围切换 + 顶栏角色芯片保存即刷新。
+- 图片一键成角：待发图旁「设为本会话角色」，看图补全外貌/身份/性格。
+- LLM 沉浸模式（收起顶栏全屏对话）+ 快捷指令条（继续/换个说法/总结/翻译/扩写）。
+- 朗读三引擎：系统语音 / Qwen3-TTS / OpenAI 兼容 TTS；Key 密码化+显隐+脱敏；系统语音试听；切引擎文案复位。
+- 思考强度对 Agent 全模型生效（Claude budget_tokens / 千问 thinking_budget / OpenAI reasoning_effort / GLM·Kimi 开关 / DeepSeek 客户端看门狗兜底）。
+- 修复：用户图片不再被当成系统立绘（立绘注入按供应商分流+消歧）；pro/reasoner 不再误发服务端工具（模型白名单+联网预搜）。
+- README 介绍页重构（核心亮点前置）+ 应用内截屏更新到 26.11.12。
+
+## 26.11.5
+
+- 朗读：Qwen3-TTS 返回的音频地址强制走 https，修复「Cleartext HTTP not permitted」；确认接口与计费口径
+- 开源版相机：补齐 FileProvider 的 cache/camera 路径，拍照可正常拉起
+- DeepSeek：不再下发 safety_check；服务端搜索工具仅在 Anthropic 协议下发；清理 `<ds_safety>` 残留标签
+- 思考强度：胶囊显示随档位即时更新；OpenAI 方言按 低/中/高 映射 reasoning_effort；DeepSeek 官方端点不受档位影响
+- 内置命令行：curl 8.11.1、make 4.4.1、ffmpeg/ffprobe 7.1
+- 系统动画守卫：禁止把动画缩放改成 0，系统设置写入后读回校验
+
 ## 26.11.4
 
 - **Versioning switched to 26.11.x.** Releases now follow `year.month.iteration` (26.11.4 = 2026, November, 4th iteration) while `versionCode` keeps increasing monotonically (3.6.0 = 52 → 26.11.4 = 62); same package, same signing key, no uninstall needed.

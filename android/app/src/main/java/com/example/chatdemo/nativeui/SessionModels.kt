@@ -101,6 +101,14 @@ data class SessionDetail(
     val usageStats: UsageStats? = null,
     /** 整个会话累计的 token 明细（缓存命中率） */
     val usageTotals: TokenTotals? = null,
+    /**
+     * 会话级角色设定（覆盖全局默认）。
+     *
+     * 旧会话文件没有这两个字段 → 解析为 null → 回落全局设定，迁移天然安全。
+     */
+    val personaProfile: PersonaProfile? = null,
+    /** 会话级立绘 data URL；null 表示这个会话没有自己的立绘（回落全局） */
+    val personaImage: String? = null,
 )
 
 /**
@@ -228,8 +236,21 @@ object SessionParser {
             taskState = taskState(json.optJSONObject("taskState")),
             usageStats = usageStats(json.optJSONObject("usageStats")),
             usageTotals = tokenTotals(json.optJSONObject("usageTotals")),
+            personaProfile = sessionPersona(json.str("personaProfile")),
+            personaImage = json.str("personaImage").ifBlank { null },
         )
     }.getOrNull()
+
+    /**
+     * 会话级角色设定：空串 / 坏 JSON / 全空字段都返回 null（= 回落全局）。
+     *
+     * 这样老会话（根本没有这个字段）与新会话的读取路径完全一样，不需要迁移脚本。
+     */
+    private fun sessionPersona(raw: String): PersonaProfile? {
+        if (raw.isBlank()) return null
+        val profile = PersonaProfile.fromJson(raw)
+        return if (profile.isEmpty()) null else profile
+    }
 
     /** 用量统计：老会话没有这个字段，返回 null */
     private fun usageStats(json: JSONObject?): UsageStats? {
@@ -345,10 +366,28 @@ object SessionParser {
         return out
     }
 
+    /**
+     * 老会话里的助手正文清理。
+     *
+     * 如果整段只剩工具调用 / 安全标签，清理后会变空；给一句可读的占位，
+     * 比留一个空气泡或者一串 <|end_of_search|> 好。
+     */
+    private fun cleanAssistantText(raw: String): String {
+        val source = cleanLegacyNulls(raw)
+        val cleaned = ModelTextSanitizer.clean(source)
+        return if (cleaned.isBlank() && ModelTextSanitizer.hasControlLeak(source)) {
+            "（这条回答只有工具调用片段，已隐藏；可以重新发送。）"
+        } else {
+            cleaned
+        }
+    }
+
     private fun block(json: JSONObject): Block = when (val type = json.str("type")) {
-        "text" -> Block.Text(cleanLegacyNulls(json.str("text")))
+        // 模型偶尔把 ds_safety / 工具调用语法写进正文：历史会话读出来时也过一遍，
+        // 老消息不用重发就能恢复干净（展示、复制、朗读都用这一份）。
+        "text" -> Block.Text(cleanAssistantText(json.str("text")))
         "thinking" -> Block.Thinking(
-            text = cleanLegacyNulls(json.str("thinking")),
+            text = ModelTextSanitizer.clean(cleanLegacyNulls(json.str("thinking"))),
             seconds = if (json.has("elapsedSeconds") && !json.isNull("elapsedSeconds"))
                 json.optDouble("elapsedSeconds", 0.0) else null,
             round = json.optInt("round", 0),
@@ -362,7 +401,10 @@ object SessionParser {
             elapsedMs = json.optLong("elapsedMs", 0L),
             round = json.optInt("round", 0),
         )
-        "round_note" -> Block.RoundNote(cleanLegacyNulls(json.str("text")), json.optInt("round", 0))
+        "round_note" -> Block.RoundNote(
+            ModelTextSanitizer.clean(cleanLegacyNulls(json.str("text"))),
+            json.optInt("round", 0),
+        )
         else -> Block.Other(type)
     }
 }

@@ -24,8 +24,13 @@ def _trim(text):
     return text[:MAX_OUTPUT] + "\n…（输出已截断，只保留前 32 KB）"
 
 
-def run(code, cwd=None, timeout_ms=20000):
+def run(code, cwd=None, timeout_ms=20000, site=None):
     started = time.monotonic()
+    if site:
+        # phone_pip 装的纯 Python 包在 files/py；每次执行前确保它在 sys.path 最前面
+        site = str(site)
+        if site not in sys.path:
+            sys.path.insert(0, site)
     try:
         timeout_ms = int(timeout_ms)
     except (TypeError, ValueError):

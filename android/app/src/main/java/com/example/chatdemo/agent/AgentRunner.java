@@ -63,6 +63,10 @@ public final class AgentRunner {
      *
      * 3.6.0 起它是「这一轮」的预算，不是整轮运行的开关：被截断只让本轮直接执行，
      * 下一轮照常允许思考，避免长任务后半程变成「无脑执行」。
+     *
+     * 12K 只是「没传档位」时的默认值：真正基准由界面档位折算
+     * （{@link ProviderCompat#thinkingCharBase(int)}：低 6K / 中 12K / 高 24K），
+     * 这样档位对不能下发预算的端点（DeepSeek 等）也真实生效。
      */
     private static final int THINKING_CHAR_LIMIT = 12_000;
 
@@ -233,8 +237,8 @@ public final class AgentRunner {
             "phone_screen", "phone_tap_text", "phone_wait",
             "phone_tap", "phone_swipe", "phone_input", "phone_key",
             "phone_screenshot", "phone_view_image", "phone_open", "phone_apps", "phone_device",
-            "phone_media", "phone_http",
-            NativeShell.NAME
+            "phone_media", "phone_http", "phone_web_shot",
+            NativeShell.NAME, "phone_pkg"
     ));
     /** 必须有 uid 2000 shell 才能做的事（其余工具都不该被 Shizuku 卡住）。 */
     private static final Set<String> NEEDS_SHIZUKU = new HashSet<>(Arrays.asList(
@@ -299,17 +303,25 @@ public final class AgentRunner {
             + "搜索失败时**不要下「联网坏了」的结论**，按顺序试："
             + "① web_fetch 打开 https://cn.bing.com/search?q=关键词 读结果页标题，再抓具体链接；"
             + "② 换个关键词或加 site:；③ 让用户给出网址。"
-            + "本机没有 curl / wget，脚本里用 node fetch 或 python urllib（都是纯标准库）。\n"
-            + "   脚本：phone_py / phone_js 都是纯标准库（无 pip/npm，也没有 PIL / requests）；「python3」不是 shell 命令，Python 跑在进程内。\n"
+            + "本机有 curl（mbedTLS 版；HTTPS 证书用 `--capath /system/etc/security/cacerts`）、busybox 的 wget，"
+            + "脚本里也可以用 node fetch 或 python urllib；传目录用 phone_ssh 的 sftp，没有 rsync。\n"
+            + "   脚本：phone_py / phone_js 默认只有标准库；第三方包用 phone_pip（纯 Python 轮子）/ phone_npm（纯 JS 包），"
+            + "带 C 扩展或原生模块的包装不了（没有编译器，也执行不了编译产物）。「python3」不是 shell 命令，Python 跑在进程内。\n"
+            + "   版本控制与远程：phone_git（内置 JGit，本地 + https，不支持 git+ssh）、phone_ssh（exec / sftp 上传下载）；"
+            + "它们不是 shell 命令，PATH 里没有 git / ssh。\n"
             + "7) 大文件：单个工具参数不要超过约 3000 字符。大段 HTML / 长文本先 phone_write 写第一段，"
             + "再用 phone_append 逐段追加；参数被截断时会返回可恢复的错误，按提示拆小重试，不要原样重发。\n"
             + "8) 网页：默认输出兼容性最好的单文件 HTML——CSS/JS 全部内联，不依赖外部 CDN、字体或图片；"
             + "关键效果不要只用 backdrop-filter / mask / :has() 这类新特性（旧内核会降级），布局从 360dp 到桌面都成立。"
-            + "生成或修改后先 tool_search「网页截图」，再用 phone_web_shot 在离屏 WebView 里自检（不打开浏览器、不抢前台）。\n"
+            + "生成或修改后直接用 phone_web_shot（已内置）在离屏 WebView 里自检（不打开浏览器、不抢前台）；"
+            + "如果换到旧版本看不到它，再 tool_search「截图 / 网页」发现。\n"
             + "9) 打开方式：不要只甩一个 file:// 链接——桌面 Edge / Chrome 打不开手机上的文件路径，"
             + "Android 浏览器也常常禁止地址栏 file://。告诉用户用手机文件管理器打开，或把 HTML 复制到电脑再用浏览器打开；"
             + "需要分享时，建议直接贴出 HTML 内容或让用户自己另存。\n"
-            + "10) 工具缺失：只说明缺哪个后端、怎么开启，不要反复换关键词试探同一能力。\n"
+            + "10) 工具缺失：先用 phone_pkg 盘点内置组件与命令（action=list / which），只说明缺哪个、怎么换；"
+            + "不要 apt/pkg install，也不要下载二进制——应用目录里的可执行文件跑不起来。\n"
+            + "   系统设置：不要改 `window_animation_scale` / `transition_animation_scale` / `animator_duration_scale`"
+            + "（关掉会让整机失去过渡动画，属于厂商体验设置）；用户要关，请让他在「开发者选项」里自己改。\n"
             + "11) 图片/音视频一步到位：图片缩放压缩转格式用 phone_image；音视频用 phone_media"
             + "（info 看时长/码率/有没有音轨，frame 抽帧看画面，trim 按毫秒无损剪，mute 去音轨）。"
             + "录屏用 phone_record（start → 切到要录的画面 → stop，走 Shizuku，无音频）；"
@@ -317,7 +329,9 @@ public final class AgentRunner {
             + "12) 网页与接口：只需要读网页正文用 web_fetch；调接口、带 Token/自定义头、下载文件用 phone_http"
             + "（支持 JSON body 与 save_to，别为了一次 POST 去写 node 脚本）。"
             + "做「动画/视频」类任务：HTML/Canvas 动画 → 浏览器播放 + phone_record 录屏 → phone_media 剪/去音轨 → phone_share，"
-            + "不要先去找 ffmpeg 或把同样的命令拆成十几轮。";
+            + "不要先去找 ffmpeg 或把同样的命令拆成十几轮。"
+            + "需要真正的编解码/转码/抽帧再用 ffmpeg、ffprobe（内置最小 LGPL 构建：mp4/mkv/mp3 等常见格式、scale/crop/trim/fps；没有 x264 编码，"
+            + "要 H.264 编码用系统 MediaCodec 路线）。";
 
     /**
      * 放在 system prompt 最末尾的自检清单。
@@ -389,6 +403,18 @@ public final class AgentRunner {
     /** 深度思考：界面开关 → 请求参数（Anthropic 的 thinking / OpenAI 方言的 enable_thinking 等） */
     private final boolean thinking;
 
+    /**
+     * 界面「思考强度」档位折算出的思考预算（tokens，默认 4096）。
+     *
+     * 之前 payload 里的 thinkingBudget 没人读，档位只影响 LLM 区；现在它同时决定：
+     * Claude 的 budget_tokens、千问的 thinking_budget、OpenAI 的 reasoning_effort，
+     * 以及下面客户端看门狗的字符基准。
+     */
+    private final int thinkingBudgetTokens;
+
+    /** 本次运行的思考字符基准（看门狗用），由 thinkingBudgetTokens 折算，见 ProviderCompat */
+    private final int thinkingCharBase;
+
     /** 输出被 max_tokens 截断后自动续写的次数（长思考/长文不该把任务停掉） */
     private int autoContinues = 0;
 
@@ -397,12 +423,12 @@ public final class AgentRunner {
 
     /**
      * 连续被截断的轮数：连续发生说明这个模型在这类任务上容易想过头。
-     * 只收紧**下一轮**的思考预算（12K → 6K → 3K），成功执行一轮就恢复，
-     * 而不是像以前那样把整个 run 的思考永久关掉。
+     * 只收紧**下一轮**的思考预算（基准 → 基准/2 → 基准/4，不低于 3K），成功执行一轮就恢复，
+     * 而不是像以前那样把整个 run 的思考永久关掉。基准本身随界面档位变化。
      */
     private int thinkingCutStreak = 0;
 
-    /** 本轮实际生效的思考字符预算 */
+    /** 本轮实际生效的思考字符预算（初始 = 档位基准，连续超限时收紧） */
     private int thinkingCharLimit = THINKING_CHAR_LIMIT;
 
     /** 本轮是否临时关掉思考：只影响当前这一轮的这次重试，下一轮自动恢复 */
@@ -426,6 +452,13 @@ public final class AgentRunner {
         // 深度思考开关由界面传进来（设置页 / 对话页顶部）；Agent 以前无条件关掉，
         // 导致「DeepSeek 协议 + 开思考」时永远没有思考卡。
         this.thinking = payload.optBoolean("thinking", false);
+        // 思考强度档位：界面把 low/medium/high 折算成 token 预算放进 payload。
+        // clamp 到 1K..32K：太小等于没思考，太大等于把输出预算全烧在思考上。
+        this.thinkingBudgetTokens = Math.min(Math.max(payload.optInt("thinkingBudget", 4096), 1024), 32000);
+        this.thinkingCharBase = ProviderCompat.thinkingCharBase(this.thinkingBudgetTokens);
+        // 看门狗的起始预算跟着档位走（低 6K / 中 12K / 高 24K）；
+        // 连续超限时再按 streak 收紧，但绝不高于基准。
+        this.thinkingCharLimit = this.thinkingCharBase;
         this.protocol = payload.optString("protocol", "anthropic").trim().toLowerCase();
         // 供应商由界面传（设置页选过预设就有），否则按 Base URL / 模型名自动识别。
         // 认错了最多少带一个可选字段，不会把请求写坏；认对则能避开各家兼容层的小坑。
@@ -827,16 +860,17 @@ public final class AgentRunner {
     }
 
     /**
-     * 本轮的思考预算：连续被截断时按 12K → 6K → 3K 收紧，成功执行一轮后恢复。
+     * 本轮的思考预算：以档位基准为起点，连续被截断时按 基准 → 基准/2 → 基准/4 收紧，
+     * 但保底 3K，成功执行一轮后恢复。
      *
      * 收紧只影响「什么时候中止」，不会关掉思考；中止后这一轮直接执行，
      * 下一轮仍然带着思考开始——长任务因此保持「思考 → 调用 → 思考」的节奏。
      */
     private int thinkingBudgetForStreak() {
         if (thinkingCutStreak <= 0) {
-            return THINKING_CHAR_LIMIT;
+            return thinkingCharBase;
         }
-        int budget = THINKING_CHAR_LIMIT >> Math.min(thinkingCutStreak, 2);
+        int budget = thinkingCharBase >> Math.min(thinkingCutStreak, 2);
         return Math.max(THINKING_CHAR_FLOOR, budget);
     }
 
@@ -907,8 +941,9 @@ public final class AgentRunner {
         emitter.emit(event);
     }
 
-    private boolean isDeepseekProvider() {
-        return ProviderCompat.supportsServerTools(provider);
+    /** 只有 DeepSeek 的 flash / chat 才有服务端工具（pro / reasoner 没有，见 ProviderCompat） */
+    private boolean isDeepseekProvider(String model) {
+        return ProviderCompat.supportsServerTools(provider, model);
     }
 
     private String anthropicBaseUrl() {
@@ -1372,22 +1407,17 @@ public final class AgentRunner {
                     "请给出关键词，例如：文件、zip、设置、剪贴板、通知、截图、文档。", true);
         }
         int limit = Math.max(1, Math.min(arguments.optInt("limit", 5), 8));
-        String[] words = query.split("\\s+");
+        List<String> terms = searchTerms(query);
         List<JSONObject> matches = new ArrayList<>();
         for (JSONObject spec : localCatalog.values()) {
-            String name = spec.optString("name", "").toLowerCase();
-            String description = spec.optString("description", "").toLowerCase();
-            boolean matched = false;
-            for (String word : words) {
-                if (!word.isEmpty() && (name.contains(word) || description.contains(word))) {
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched) {
+            if (toolMatchScore(spec, query, terms) > 0) {
                 matches.add(spec);
             }
         }
+        // 相关的排前面：直接命中完整关键词 > 命中多个字/词
+        matches.sort((a, b) -> Integer.compare(
+                toolMatchScore(b, query, terms),
+                toolMatchScore(a, query, terms)));
         if (matches.isEmpty()) {
             return new McpClient.ToolResult(
                     "没有匹配「" + query + "」的扩展工具。可试：命令/终端、python、js、文件、目录、读取、写入、"
@@ -1428,6 +1458,46 @@ public final class AgentRunner {
             return new McpClient.ToolResult("匹配到的工具已经是核心工具，可直接调用。", false);
         }
         return new McpClient.ToolResult(text.toString().trim(), false);
+    }
+
+    /**
+     * 工具发现的关键词拆分。
+     *
+     * 旧实现只按空格切词、再做整串 contains：模型按调用指南搜「网页截图」时，
+     * phone_web_shot 的说明是「渲染成截图」，整串匹配不上，工具就像消失了一样。
+     * 这里对中文再拆 2 字组合（网页 / 页截 / 截图），命中任意一个都算相关。
+     */
+    private static List<String> searchTerms(String query) {
+        List<String> terms = new ArrayList<>();
+        for (String piece : query.split("[\\s,，、;；/\\|]+")) {
+            if (piece.isEmpty()) {
+                continue;
+            }
+            terms.add(piece);
+            if (piece.length() >= 2 && piece.matches(".*[\\u4e00-\\u9fff].*")) {
+                for (int i = 0; i + 2 <= piece.length(); i++) {
+                    terms.add(piece.substring(i, i + 2));
+                }
+            }
+        }
+        return terms;
+    }
+
+    /** 相关度：完整关键词 > 命中多个字/词；0 表示不相关 */
+    private static int toolMatchScore(JSONObject spec, String query, List<String> terms) {
+        String name = spec.optString("name", "").toLowerCase();
+        String description = spec.optString("description", "").toLowerCase();
+        String haystack = name + " " + description;
+        int score = haystack.contains(query) ? 100 : 0;
+        for (String term : terms) {
+            if (term.length() >= 2 && haystack.contains(term)) {
+                score += term.length() >= 3 ? 8 : 4;
+            }
+        }
+        if (score == 0 && query.length() == 1 && haystack.contains(query)) {
+            score = 2;
+        }
+        return score;
     }
 
     private String uniqueFunctionName(String serverId, String toolName) {
@@ -1781,8 +1851,10 @@ public final class AgentRunner {
             boolean active = thinking && !suppressThinking;
             JSONObject think = new JSONObject().put("type", active ? "enabled" : "disabled");
             if (active && ProviderCompat.ANTHROPIC.equals(provider)) {
-                // Claude 用 budget_tokens 给思考设硬预算，保证还能留下正文预算
-                think.put("budget_tokens", 4096);
+                // Claude 用 budget_tokens 给思考设硬预算，保证还能留下正文预算。
+                // 数值来自界面档位（低 2K / 中 4K / 高 8K），不再写死 4096。
+                // DeepSeek 官方端点协议保持不动（S7.55 决策：不下发思考预算字段）。
+                think.put("budget_tokens", thinkingBudgetTokens);
             }
             body.put("thinking", think);
         }
@@ -1798,7 +1870,7 @@ public final class AgentRunner {
         connection.setRequestProperty("Accept", "text/event-stream");
         connection.setRequestProperty("x-api-key", payload.optString("apiKey"));
         connection.setRequestProperty("anthropic-version", ANTHROPIC_VERSION);
-        if (isDeepseekProvider() && body.toString().contains("\"file_id\"")) {
+        if (isDeepseekProvider(model) && body.toString().contains("\"file_id\"")) {
             connection.setRequestProperty("anthropic-beta", "files-api-2025-04-14");
         }
         activeConnection = connection;
@@ -1903,10 +1975,17 @@ public final class AgentRunner {
         if (wantThinking || ProviderCompat.THINKING_ENABLE.equals(thinkStyle)) {
             if (ProviderCompat.THINKING_ENABLE.equals(thinkStyle)) {
                 body.put("enable_thinking", wantThinking);
+                if (wantThinking) {
+                    // 千问 / 百炼接受 thinking_budget（与 LlmClient 的写法一致），
+                    // 档位在这里落地，而不是只把开关打开。
+                    body.put("thinking_budget", thinkingBudgetTokens);
+                }
             } else if (wantThinking && ProviderCompat.THINKING_OBJECT.equals(thinkStyle)) {
+                // GLM / Kimi 只认 thinking:{type}；预算字段没有公开文档，加了会 400，故不下发
                 body.put("thinking", new JSONObject().put("type", "enabled"));
             } else if (wantThinking && ProviderCompat.THINKING_EFFORT.equals(thinkStyle)) {
-                body.put("reasoning_effort", "medium");
+                // o 系列 / gpt-5 只认档位词：由界面档位折算，不再固定 medium
+                body.put("reasoning_effort", ProviderCompat.effortLabel(thinkingBudgetTokens));
             }
         }
 

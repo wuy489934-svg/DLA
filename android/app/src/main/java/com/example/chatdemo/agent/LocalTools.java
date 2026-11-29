@@ -379,6 +379,10 @@ public final class LocalTools {
                 case "phone_shell": {
                     String command = arguments.optString("command");
                     int timeout = arguments.optInt("timeout_ms", DEFAULT_TIMEOUT);
+                    String blocked = Hardline.blockedReason(command);
+                    if (blocked != null) {
+                        return fail("已拒绝执行：" + blocked);
+                    }
                     // 这个工具的名字就是「特权 shell」，不能悄悄退化成 app 身份
                     return ok(ShizukuShell.exec(command, Math.min(Math.max(timeout, 1000), 120000)));
                 }
@@ -775,9 +779,21 @@ public final class LocalTools {
                     if (key.isEmpty()) {
                         return fail("key 不能为空");
                     }
+                    // 动画缩放是整机体验开关：Agent 不能替用户关掉（发现 0/0/0 后加的保护）
+                    if ("global".equals(namespace) && isAnimationScaleKey(key) && isZeroValue(value)) {
+                        return fail("拒绝把 " + key + " 设为 0：这会让整机失去过渡动画（厂商体验设置）。"
+                                + "需要关闭请让用户自己在「开发者选项」里改；DLA 只负责读取和恢复。");
+                    }
                     // 写系统设置需要特权；这里保留 shell 兜底
                     run("settings put " + namespace + " " + shq(key) + " " + shq(value), 10000);
-                    return ok("已写入 " + namespace + "/" + key + " = " + value);
+                    // 写成功不等于生效：读回来对不上就明确报错，避免「说写好了其实没写」
+                    String actual = readSetting(context, namespace, key);
+                    if (actual == null || !value.trim().equals(actual.trim())) {
+                        return fail("写入未生效：" + namespace + "/" + key + " 读回是 "
+                                + (actual == null ? "（读不到）" : actual)
+                                + "；需要 Shizuku 或 WRITE_SECURE_SETTINGS 权限。");
+                    }
+                    return ok("已写入 " + namespace + "/" + key + " = " + actual);
                 }
                 case "phone_clipboard_get": {
                     ClipboardManager manager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -925,6 +941,36 @@ public final class LocalTools {
             text = result.stdout;
         }
         return text == null ? "" : text.trim();
+    }
+
+    /** 三项系统动画缩放：关掉会改变整机过渡效果，属于厂商体验设置 */
+    private static boolean isAnimationScaleKey(String key) {
+        return "window_animation_scale".equals(key)
+                || "transition_animation_scale".equals(key)
+                || "animator_duration_scale".equals(key);
+    }
+
+    private static boolean isZeroValue(String value) {
+        try {
+            return Double.parseDouble(value.trim()) == 0d;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 读回设置项；读不到返回 null */
+    private static String readSetting(Context context, String namespace, String key) {
+        try {
+            if ("secure".equals(namespace)) {
+                return Settings.Secure.getString(context.getContentResolver(), key);
+            }
+            if ("global".equals(namespace)) {
+                return Settings.Global.getString(context.getContentResolver(), key);
+            }
+            return Settings.System.getString(context.getContentResolver(), key);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /** 用 PackageManager 列出「应用名 | 包名」，比纯包名更适合模型挑选 */

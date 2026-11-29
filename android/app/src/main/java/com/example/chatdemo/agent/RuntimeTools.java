@@ -20,13 +20,23 @@ public final class RuntimeTools {
         array.put(NativeShell.spec());
         array.put(PythonTool.spec());
         array.put(NodeTool.spec());
+        array.put(PkgTool.spec());
+        array.put(NpmTool.spec());
+        array.put(PipTool.spec());
+        array.put(GitTool.spec());
+        array.put(SshTool.spec());
         return array;
     }
 
     public static boolean isRuntime(String name) {
         return NativeShell.isNativeShell(name)
                 || PythonTool.isPython(name)
-                || NodeTool.isNode(name);
+                || NodeTool.isNode(name)
+                || PkgTool.isPkg(name)
+                || NpmTool.isNpm(name)
+                || PipTool.isPip(name)
+                || GitTool.isGit(name)
+                || SshTool.isSsh(name);
     }
 
     public static boolean requiresApproval(String name) {
@@ -43,6 +53,21 @@ public final class RuntimeTools {
         if (NodeTool.isNode(name)) {
             return NodeTool.execute(context, arguments);
         }
+        if (PkgTool.isPkg(name)) {
+            return PkgTool.execute(context, arguments);
+        }
+        if (NpmTool.isNpm(name)) {
+            return NpmTool.execute(context, arguments);
+        }
+        if (PipTool.isPip(name)) {
+            return PipTool.execute(context, arguments);
+        }
+        if (GitTool.isGit(name)) {
+            return GitTool.execute(context, arguments);
+        }
+        if (SshTool.isSsh(name)) {
+            return SshTool.execute(context, arguments);
+        }
         return new McpClient.ToolResult("未知的运行时工具：" + name, true);
     }
 
@@ -58,6 +83,10 @@ public final class RuntimeTools {
         text.append("；Python 3.12 可用");
         text.append("；Node 24 ").append(RuntimeEnv.nodeReady(context) ? "可用" : "不可用");
         text.append("；ripgrep ").append(RuntimeEnv.rgReady(context) ? "可用" : "不可用");
+        text.append("；busybox ").append(RuntimeEnv.busyboxReady(context) ? "可用（wget/unzip/xz/less 等）" : "不可用");
+        text.append("；curl / make / ffmpeg 随 APK 内置（PATH 里可直接调用）");
+        text.append("；git / ssh / npm / pip 是内置工具（phone_git / phone_ssh / phone_npm / phone_pip），"
+                + "不是 shell 命令，也没有 apt");
         return text.toString();
     }
 }

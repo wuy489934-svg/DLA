@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 26.11.4" src="https://img.shields.io/badge/version-26.11.4-7FE7C4" /></a>
+  <a href="CHANGELOG.md"><img alt="version 26.11.12" src="https://img.shields.io/badge/version-26.11.12-7FE7C4" /></a>
   <a href="LICENSE"><img alt="license Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-7FE7C4" /></a>
   <img alt="Android 10+ arm64" src="https://img.shields.io/badge/Android-10%2B%20arm64-7FE7C4" />
   <img alt="local-first, no telemetry" src="https://img.shields.io/badge/local--first-no%20telemetry-7FE7C4" />
@@ -19,10 +19,17 @@
 
 > **非官方声明**：DLA 不是 DeepSeek 官方产品，与深度求索公司没有隶属、授权或合作关系；“DeepSeek”仅用于说明协议兼容性。本项目不包含官方 Demo 的角色素材、官方品牌插画或任何未授权素材；图标、吉祥物与演示素材均为本项目原创或在真机上生成。
 
-> **先澄清一个常见误会：DLA 不使用 Termux。**
->
-> 2.2（2026-11-23）已经把 Termux 集成**整体删除**——不是“可选项”，也不是“可选后端”。当前版本没有 `termux` 工具、没有 RUN_COMMAND、没有 Termux 设置面板，也不依赖 Termux 才能启动。APK 自带 Android toybox shell、CPython 3.12、Node 24 与 ripgrep；可选增强只有 **Shizuku**（`pm / am / settings` 等特权命令）和**无障碍服务**（读屏 / 点按）。
-> 仓库里 1.4.x / 2.x 的 CHANGELOG 提到 Termux，只是历史记录；**3.5.0 之后的版本（3.6.0 / 26.11.4）都不涉及 Termux**。
+**核心亮点（30 秒看懂）**
+
+- 🧠 **双区平级**：LLM 伴侣（人设 / 记忆 / 朗读 / 看图）与手机 Agent（读屏 / 跑命令 / 自检产物）同等重要，不是「聊天框挂个工具面板」。
+- 📱 **真·手机 Agent**：内置 shell + Python 3.12 + Node 24 + ripgrep，**无需 Termux、无需 root**；能自己截图检查自己做出来的网页。
+- 🔒 **本地优先**：无账号、无遥测、无中转服务器；会话 / 人设 / 附件全留本机，模型请求直达你自己填的端点。
+- 🔌 **换模型不改 App**：Anthropic / OpenAI 双协议，12 供应商预设按 Base URL 与模型名自动识别（DeepSeek / 千问 / Kimi / GLM / OpenAI / Claude / Ollama…）。
+- 🎭 **会话级角色**（26.11.12）：每个会话独立人设 + 立绘，图片一键成角，沉浸模式 + 快捷指令条。
+- 🗣️ **三引擎朗读**（26.11.12）：系统语音 / Qwen3-TTS / OpenAI 兼容，Key 全程脱敏。
+- 🧩 **全开源可复现**：Apache-2.0，应用层代码全在仓库，Release 由 CI 从 tag 源码构建，资产附 SHA256SUMS。
+
+> **DLA 不使用 Termux**：2.2 已把 Termux 集成整体删除（不是「可选后端」）。APK 自带 Android toybox shell、CPython 3.12、Node 24 与 ripgrep；可选增强只有 **Shizuku**（`pm / am / settings` 特权命令）和**无障碍服务**（读屏 / 点按）。详见 [FAQ](#faq)。
 
 <a id="toc"></a>
 
@@ -36,7 +43,7 @@
 - [LLM 区：有记忆、有人设的对话者](#llm)
 - [Agent 区：能动手、也会自检的手机 Agent](#agent)
 - [真机产物：Agent 自己做出来的东西](#outputs)
-- [26.11.4 更新](#whatsnew)
+- [26.11.12 更新](#whatsnew)
 - [它能做什么](#scenarios)
 - [安装与快速开始](#install)
 - [常见问题 FAQ](#faq)
@@ -264,8 +271,8 @@ DLA 的 LLM 区与 Agent 区共用一套设置：`协议` + `Base URL` + `API Ke
 | 输出上限字段 | o1/o3/o4/gpt-5 → `max_completion_tokens`，其余 `max_tokens` |
 | 温度 | o 系列 / gpt-5 不发 `temperature`（传了会 400） |
 | `stream_options` | 只有 DeepSeek / OpenAI 端点带 `include_usage` |
-| 思考开关 | Anthropic → `thinking:{type}`；千问 → `enable_thinking`；GLM/Kimi/DeepSeek（OpenAI 方言）→ `thinking:{type:enabled}`；OpenAI o 系列 → `reasoning_effort`；其余不发 |
-| 服务端工具 | `deepseek_web_search` / `deepseek_read_url` 只在 DeepSeek 端点下发 |
+| 思考开关 | Anthropic → `thinking:{type}`（Claude 带 `budget_tokens`）；千问 → `enable_thinking` + `thinking_budget`；GLM/Kimi → `thinking:{type:enabled}`；OpenAI o 系列 → `reasoning_effort`（低/中/高）；**26.11.12 起 Agent 区同样按档位下发**；DeepSeek 官方端点协议不动，由客户端看门狗字符预算随档位兜底 |
+| 服务端工具 | `deepseek_web_search` / `deepseek_read_url` 按**供应商 + 模型白名单**下发（仅 DeepSeek flash/chat）；pro/reasoner 不支持，联网改走应用预搜附资料（26.11.12） |
 | 身份文案 | 非 DeepSeek 端点用中性身份，不对着千问说自己是 DeepSeek |
 | 端点纠错 | 切协议时自动 `/anthropic/v1` ↔ `/v1` 互换；`…/messages`、`…/chat/completions` 会自动去重；Base URL 只接受 `http(s)` 开头 |
 
@@ -277,11 +284,14 @@ DLA 的 LLM 区与 Agent 区共用一套设置：`协议` + `Base URL` + `API Ke
 
 ## LLM 区：有记忆、有人设的对话者
 
-- **分层人设**：角色设定拆成 **10 个字段、5 个分组**——核心身份、性格与表达、关系与背景、边界与底线、补充。支持 AI 伴侣、角色扮演、原创角色；旧版单段人设自动迁移，一个字不丢。
+- **分层人设**：角色设定拆成 **10 个字段、5 个分组**——核心身份、性格与表达、关系与背景、边界与底线、补充。支持 AI 伴侣、角色扮演、原创角色；旧版单段人设自动迁移，一个字不丢。**26.11.12 起支持会话级绑定**：每个会话独立角色，未设的回落全局默认。
 - **AI 补全人设**：让模型先过三关（情感需求、事实定义、用户安全）再动笔，**只补空字段**，结果先预览再应用。空着不知道怎么写，点一下就有完整的角色卡。
-- **图片分析成角色**：上传一张图，模型把它当作角色形象，补全外貌 / 身份 / 性格，可一键设为**立绘**。
+- **图片分析成角色**：上传一张图，模型把它当作角色形象，补全外貌 / 身份 / 性格，可一键设为**立绘**；26.11.12 起输入栏待发图旁可直接「设为本会话角色」。
+- **会话级角色 + 顶栏芯片**（26.11.12）：角色设定页可切「本会话 / 全局默认」作用范围；聊天顶栏角色名芯片点击直达设定，保存即刷新；优先级 镜子模式 > 会话级 > 全局。
+- **沉浸模式 + 快捷指令条**（26.11.12）：一键收起顶栏全屏对话（返回先退沉浸）；输入栏上方「继续 / 换个说法 / 总结上文 / 翻译成英文 / 扩写上一条」一键即发，可开关。
+- **用户图片 ≠ 系统立绘**（26.11.12）：立绘注入按供应商分流并带消歧文案，你发的角色图被当作「扮演对象 / 素材」，不会与 AI 自身形象混淆。
 - **文字压过图片**：立绘只补充文字没写到的细节；两者冲突时以文字设定为准，注入立绘时会把文字里的外貌描述一起贴给模型。
-- **会说话（TTS 朗读）**：每条回复下「🔊 朗读」，也可自动朗读。引擎二选一——本机系统语音（零配置、离线），或 **Qwen3-TTS**（阿里云百炼，音色 Cherry / Serena / Ethan / Chelsie 或自定义，北京 / 新加坡两个区域，600 字/段、最多 5 段连续播放）。朗读**默认关闭**。
+- **会说话（TTS 朗读）**：每条回复下「🔊 朗读」，也可自动朗读。引擎**三选一**——本机系统语音（零配置、离线、可试听）、**Qwen3-TTS**（阿里云百炼，音色 Cherry / Serena / Ethan / Chelsie 或自定义，北京 / 新加坡两区域）、**OpenAI 兼容 TTS**（`/audio/speech`，自定义 Base URL / 模型 / 音色，覆盖 OpenAI 及兼容中转）。600 字/段、长回复切句连续播放。**Key 密码化输入 + 显隐切换 + 脱敏展示**，日志不含原始 Key。朗读**默认关闭**。
 - **深度思考 / 联网搜索**：对话页顶部一键切换；两个开关的状态在会话里一眼可见。
 - **长会话与附件**：图片、PDF、docx、文本都能发；草稿自动保留；长按复制或只选一段；回答下方有一键复制与朗读。
 - **换模型不用改 App**：协议、Base URL、模型都在设置页一处改完；拉取后可从列表里挑。
@@ -343,9 +353,43 @@ DLA 的 LLM 区与 Agent 区共用一套设置：`协议` + `Base URL` + `API Ke
 
 <a id="whatsnew"></a>
 
-## 26.11.4 更新
+## 26.11.12 更新
 
-26.11.4 是 3.6.0 之后的第一次公开发布，中间跨过 3.6.0fix–26.11.3 十个开发版。一句话：**模型与思考收成一个入口，联网接到 DeepSeek 官方通道，Agent 的过程叙述归入执行过程卡，手机工具补到「一类任务一个工具」。** 版本体系也从 3.6.x 换成 **26.11.x**（26 = 2026 年，11 = 11 月，末位是当月第几个迭代；`versionCode` 继续单调递增）。
+26.11.12 把「角色扮演」与「全模型思考」做深，并修掉两个真机撞到的协议坑。一句话：**每个会话都能有自己的角色，朗读不再只限一家，思考强度对 Agent 全模型生效。**
+
+### 1）会话级角色：一个会话一个角色
+
+- 人设与立绘从「全局共享」升级为**会话级绑定**：每个会话可独立设角色，互不污染；没设的会话回落全局默认，旧会话自动迁移、一个字不丢。
+- 角色设定页新增「作用范围：本会话 / 全局默认」切换；聊天顶栏新增**角色名芯片**，点一下直达设定，保存即刷新。
+- **图片一键成角**：输入栏待发图片旁出现「设为本会话角色」，模型看图补全外貌/身份/性格并绑到本会话。
+- 优先级清晰：镜子模式 > 会话级 > 全局默认。
+
+### 2）LLM 区沉浸与快捷
+
+- **沉浸模式**：一键收起顶栏与模型胶囊，全屏对话；系统返回先退沉浸再退会话。
+- **快捷指令条**：继续 / 换个说法 / 总结上文 / 翻译成英文 / 扩写上一条，一键即发，可在设置开关。
+
+### 3）朗读：三引擎 + Key 隐藏
+
+- 朗读引擎从二选一扩到**三选一**：系统语音（离线零配置）、Qwen3-TTS（百炼）、**OpenAI 兼容 TTS**（`/audio/speech`，覆盖 OpenAI 及各类兼容中转）。
+- **Key 隐藏**：所有朗读 Key 密码化输入 + 显示/隐藏切换 + 脱敏展示（`sk-…xxxx`），日志与摘要不含原始 Key。
+- 系统语音补「试听」入口；切换引擎不再残留上一引擎的试听结果。
+
+### 4）思考强度对 Agent 全模型生效
+
+- Agent 区现在真正消费思考档位：Claude 走 `budget_tokens`、千问走 `thinking_budget`、OpenAI o 系列走 `reasoning_effort`（低/中/高）、GLM/Kimi 走思考开关。
+- **DeepSeek 官方端点协议保持不动**，改由客户端看门狗字符预算随档位缩放兜底，档位对 DeepSeek 也真实生效。
+
+### 5）两个协议坑修复
+
+- **用户图片不再被当成系统立绘**：立绘注入按供应商分流（原生 Claude 走 system 图片块，DeepSeek 等走带消歧文案的隐藏首轮），用户发的角色图被明确当作「扮演对象/素材」，不再与 AI 自身形象混淆。
+- **pro 模型不再误发服务端工具**：`deepseek_web_search`/`deepseek_read_url` 按「供应商 + 模型」白名单下发（仅 flash/chat），pro/reasoner 联网改走应用预搜附资料，不再 400。
+
+### 此前版本回顾
+
+**26.11.5** 修四类问题：**朗读**（Qwen3-TTS 返回的音频地址强制走 https，修复 Cleartext HTTP 被拒）、**开源版相机**（FileProvider 补齐 `cache/camera/`，拍照可正常拉起）、**DeepSeek 标签**（不再下发 `safety_check`；服务端搜索工具只在 Anthropic 协议下发；保存/朗读前清理 `<ds_safety>` 残留）、**思考强度**（胶囊随档位即时刷新；DeepSeek 官方端点不受档位影响，其它供应商按低/中/高映射 `reasoning_effort`）。同时把 curl / make / ffmpeg 带进内置命令行。
+
+**26.11.4** 是 3.6.0 之后的第一次公开发布，中间跨过 3.6.0fix–26.11.3 十个开发版。一句话：**模型与思考收成一个入口，联网接到 DeepSeek 官方通道，Agent 的过程叙述归入执行过程卡，手机工具补到「一类任务一个工具」。** 版本体系也从 3.6.x 换成 **26.11.x**（26 = 2026 年，11 = 11 月，末位是当月第几个迭代；`versionCode` 继续单调递增）。
 
 ### 1）模型 · 思考强度：一个入口管两个区
 
@@ -578,7 +622,7 @@ cd android
 ./gradlew assembleRelease   # 需要 ../keystore/keystore.properties 才会签名
 ```
 
-版本号由 `-PdlaVersionCode=` / `-PdlaVersionName=` 控制（本仓库默认 **62 / 26.11.4**，CI 不带参数，默认值即发布值）。构建细节、CI 与发布流程见 [`BUILD.md`](BUILD.md) 与 [`RELEASING.md`](RELEASING.md)。
+版本号由 `-PdlaVersionCode=` / `-PdlaVersionName=` 控制（本仓库默认 **66 / 26.11.12**，CI 不带参数，默认值即发布值）。构建细节、CI 与发布流程见 [`BUILD.md`](BUILD.md) 与 [`RELEASING.md`](RELEASING.md)。
 
 ### 许可与素材
 
@@ -609,13 +653,13 @@ cd android
 
 如果你在找这些东西，DLA 可能正是你要的（**DLA** 是核心检索词）：
 
-`DLA` · `DLA 本地智能体` · `DLA Android` · `DeepSeek LLM Agent` · `手机 Agent` · `Android Agent` · `Android 智能体` · `本地智能体` · `LLM 人设` · `角色设定` · `AI 伴侣` · `角色扮演` · `AI 聊天` · `TTS 朗读` · `Qwen3-TTS` · `DeepSeek 客户端` · `Anthropic 协议` · `OpenAI 兼容` · `ProviderCompat` · `Shizuku` · `无障碍自动化` · `手机自动化` · `Shell` · `Python` · `Node.js` · `网页截图` · `Jetpack Compose` · `本地优先` · `无遥测` · `Apache-2.0`
+`DLA` · `DLA 本地智能体` · `DLA Android` · `DeepSeek LLM Agent` · `手机 Agent` · `Android Agent` · `Android 智能体` · `本地智能体` · `本地优先` · `LLM 人设` · `角色设定` · `会话级角色` · `AI 伴侣` · `角色扮演` · `沉浸模式` · `快捷指令` · `AI 聊天` · `TTS 朗读` · `Qwen3-TTS` · `OpenAI 兼容 TTS` · `DeepSeek 客户端` · `Anthropic 协议` · `OpenAI 兼容` · `ProviderCompat` · `思考强度` · `reasoning_effort` · `Shizuku` · `无障碍自动化` · `手机自动化` · `Shell` · `Python` · `Node.js` · `ripgrep` · `网页截图` · `Jetpack Compose` · `Kotlin` · `无遥测` · `隐私` · `Apache-2.0`
 
 <a id="english"></a>
 
 ## English summary
 
-**DLA (DeepSeek LLM Agent)** is an unofficial, **local-first Android agent** built around two **equal** halves. The **LLM area** is a configurable AI companion / role-play partner: a 10-field persona, AI persona completion, picture-to-character analysis, portrait injection that never overrides the written persona, and speech through the system TTS engine or Alibaba Qwen3-TTS. The **Agent area** is a real **phone agent**: it reads the screen through Accessibility, taps and types, runs a bundled shell, Python and Node, reads and writes files, queries apps and device state, fetches web pages natively and searches the web, and **renders local HTML off-screen and screenshots it** so the model can inspect and fix its own output. The APK bundles Android toybox, CPython 3.12 (Chaquopy), Node.js 24 and ripgrep, so it needs neither Termux nor root; **Termux support was removed entirely in 2.2 and is not an optional backend**. Shizuku is optional for `pm` / `am` / `settings`.
+**DLA (DeepSeek LLM Agent)** is an unofficial, **local-first Android agent** built around two **equal** halves. The **LLM area** is a configurable AI companion / role-play partner: a 10-field persona, AI persona completion, picture-to-character analysis, and (since 26.11.12) **per-session characters** with a global fallback, a top-bar character chip, an immersion mode and a quick-command bar. Speech runs through three engines — the system TTS engine, Alibaba Qwen3-TTS, or any **OpenAI-compatible TTS** endpoint — with masked key entry. The **Agent area** is a real **phone agent**: it reads the screen through Accessibility, taps and types, runs a bundled shell, Python and Node, reads and writes files, queries apps and device state, fetches web pages natively and searches the web, and **renders local HTML off-screen and screenshots it** so the model can inspect and fix its own output. Since 26.11.12 the **thinking-effort level applies to the Agent across all providers** (Claude `budget_tokens`, Qwen `thinking_budget`, OpenAI `reasoning_effort`, GLM/Kimi thinking toggle, DeepSeek via a client-side watchdog), and server-side web tools are gated by a provider+model allowlist so `pro`/`reasoner` models no longer receive unsupported tools. The APK bundles Android toybox, CPython 3.12 (Chaquopy), Node.js 24 and ripgrep, so it needs neither Termux nor root; **Termux support was removed entirely in 2.2 and is not an optional backend**. Shizuku is optional for `pm` / `am` / `settings`. No account, no telemetry, no relay server; Apache-2.0, fully reproducible from source.
 
 **26.11.4** is the first public release since 3.6.0: one Model / Thinking pill now serves both areas (model name plus low / medium / high thinking levels), DeepSeek's official `tools/search` and `tools/fetch` can be enabled with an optional key (with a self-test that never echoes it), and the agent's per-round narration moved out of the reply bubble into the Process card as `round_note` blocks. The tool set grew a whole task per tool — `phone_media` (info / frame / lossless trim / mute), `phone_record`, `phone_image`, `phone_share`, `phone_http`, `phone_zip_create` and `web_research` — and the LLM area now calls `web_search` / `web_fetch` itself on non-DeepSeek providers. Qwen no longer thinks when thinking is off (`enable_thinking` is always sent) and reports “cache —” instead of a fake 0%. Versioning switched to 26.11.x (year.month.iteration; versionCode keeps increasing). **3.6.0** keeps the agent thinking round after round: the watchdog only downgrades the current round (the next round thinks again), the truncated reasoning tail is fed back into the retry, the per-round thinking budget tightens 12K → 6K → 3K characters under repeated overruns, and thinking blocks (with signatures) are passed back in assistant messages as the Anthropic/DeepSeek API requires. The UI collects every “round N” into one collapsible **Process** card below the iteration tree (expanded while running, collapsed when done), and the status bar now shows cache hit rate and turn time on their own line above the context bar. **3.5.0** is the previous public release: Anthropic / OpenAI dual protocol with the `ProviderCompat` adapter (12 presets, auto-detection, per-provider quirks), a model picker after `fetch models`, native `web_fetch` plus free search backends with diagnostics for `web_search`, a run journal (`files/agent-runs`) that recovers answers after the UI process is killed, truncation self-healing, automatic continuation, `[tool · identity]` labels, a real back stack, a shatter tap effect, task notifications on `agent-result-v2`, and a 0.35 s completion chime on media volume.
 

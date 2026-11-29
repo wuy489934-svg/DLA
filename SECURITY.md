@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-`3.6.x` is the current line. Release candidates may change without notice.
+`26.11.x` is the current line. Release candidates may change without notice.
 
 ## Reporting a vulnerability
 

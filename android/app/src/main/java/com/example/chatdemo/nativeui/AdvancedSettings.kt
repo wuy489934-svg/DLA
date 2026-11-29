@@ -431,6 +431,22 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                         Lang.t("ripgrep"),
                         if (runtime.checked) Lang.t("内置 %s", runtime.rgVersion) else Lang.t("检测中…"),
                     )
+                    RuntimeRow(
+                        Lang.t("busybox"),
+                        if (runtime.checked) {
+                            Lang.t("内置 %s · %d 条命令", runtime.busyboxVersion, runtime.busyboxApplets)
+                        } else {
+                            Lang.t("检测中…")
+                        },
+                    )
+                    RuntimeRow(
+                        Lang.t("git / ssh / 包管理"),
+                        Lang.t("内置 JGit、MINA sshd、npm、pip（phone_git / phone_ssh / phone_npm / phone_pip）"),
+                    )
+                    RuntimeRow(
+                        Lang.t("命令行工具"),
+                        Lang.t("内置 curl / make / ffmpeg / ffprobe（PATH 里可直接调用，phone_pkg 可查）"),
+                    )
                     RuntimeRow(Lang.t("工作目录"), runtime.home.ifBlank { "…" })
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

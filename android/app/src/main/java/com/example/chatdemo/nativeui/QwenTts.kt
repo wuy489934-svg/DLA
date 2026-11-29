@@ -131,7 +131,14 @@ object QwenTts {
         }
     }
 
-    private fun download(url: String): ByteArray {
+    private fun download(rawUrl: String): ByteArray {
+        // DashScope 返回的音频地址常常是 http://…aliyuncs.com/…，Android 9+ 默认禁止明文 HTTP。
+        // 这些 OSS 地址同样支持 https，统一升级到 https 再下载。
+        val url = if (rawUrl.startsWith("http://", ignoreCase = true)) {
+            "https://" + rawUrl.substring("http://".length)
+        } else {
+            rawUrl
+        }
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS

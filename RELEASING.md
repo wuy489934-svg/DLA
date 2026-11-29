@@ -2,20 +2,20 @@
 
 ## Current release
 
-DLA **26.11.4** is the latest published open-source release:
+DLA **26.11.12** is the latest published open-source release:
 
 - Repository: https://github.com/wuy489934-svg/DLA
-- Release: https://github.com/wuy489934-svg/DLA/releases/tag/v26.11.4
-- Tag: `v26.11.4`（`versionCode 62` / `versionName 26.11.4`）——版本体系是
-  `年.月.迭代`（26 = 2026、11 = 11 月、4 = 当月第 4 个迭代），`versionCode`
+- Release: https://github.com/wuy489934-svg/DLA/releases/tag/v26.11.12
+- Tag: `v26.11.12`（`versionCode 66` / `versionName 26.11.12`）——版本体系是
+  `年.月.迭代`（26 = 2026、11 = 11 月、12 = 当月第 12 个迭代），`versionCode`
   继续单调递增（v3.6.0 是 52）。
 - APK package: `com.example.chatdemo`（与 v3.6.0 / v3.5.0 / v3.1.2 / v3.0 相同，可直接覆盖升级）
 - APK + `SHA256SUMS` are attached to the Release, built by CI from the tag and signed
   with the release key (`f5111725…426c4`).
-- User-facing notes: [`docs/release-notes-26.11.4.md`](docs/release-notes-26.11.4.md)；
+- User-facing notes: [`docs/release-notes-26.11.12.md`](docs/release-notes-26.11.12.md)；
   版本摘要见 `CHANGELOG.md`。
 
-Previous releases: `v3.6.0`（3.6.0）、`v3.5.0`（3.5.0）、`v3.1.2`（3.1.2）、`v3.0`（3.0）、
+Previous releases: `v26.11.5`（26.11.5）、`v26.11.4`（26.11.4）、`v3.6.0`（3.6.0）、`v3.5.0`（3.5.0）、`v3.1.2`（3.1.2）、`v3.0`（3.0）、
 `v2.1`（2.1）、`v2.0`（2.0）、`v1.4.1`（1.4.1）、`v1.3.0`（1.3.0）。
 
 ## Build locally

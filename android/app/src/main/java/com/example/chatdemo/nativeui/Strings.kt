@@ -464,6 +464,20 @@ object Lang {
 
         // ---- 角色设定（分层）----
         "角色设定（仅 LLM 区）" to "Character settings (LLM chat only)",
+        // ---- 会话级角色（作用范围 / 顶栏芯片 / 图片成角） ----
+        "角色设定" to "Character settings",
+        "作用范围" to "Applies to",
+        "本会话" to "This chat",
+        "全局默认" to "Global default",
+        "默认角色" to "Default character",
+        "设为本会话角色" to "Use as this chat's character",
+        "已设为本会话角色" to "Set as this chat's character",
+        "当前没有打开的会话：这里改的是全局默认角色。" to
+            "No chat is open, so these edits change the global default character.",
+        "改动只作用于当前会话；其它会话继续使用全局默认角色。清空后本会话回落到全局。" to
+            "Changes apply to this chat only; other chats keep the global default. Clearing it falls back to the global setting.",
+        "改动作用于所有没有单独设置角色的会话；已经设过会话级角色的不受影响。" to
+            "Changes apply to every chat without its own character; chats that set their own are unaffected.",
         "清空" to "Clear",
         "清空角色设定？" to "Clear the character settings?",
         "会清空所有分层设定（立绘不受影响），用于重新开始。" to
@@ -526,5 +540,38 @@ object Lang {
         "编辑" to "Edit",
         "修改这条消息" to "Edit this message",
         "保存并重新生成" to "Save and regenerate",
+
+        // ---- 朗读：OpenAI 兼容引擎 / Key 隐藏（3.6.0） ----
+        "OpenAI 兼容" to "OpenAI compatible",
+        "当前 Key：%s" to "Current key: %s",
+        "Base URL（OpenAI 兼容）" to "Base URL (OpenAI compatible)",
+        "模型（tts-1）" to "Model (tts-1)",
+        "音色（alloy / nova / shimmer…）" to "Voice (alloy / nova / shimmer…)",
+        "已保存 OpenAI 兼容 TTS 设置" to "OpenAI-compatible TTS settings saved",
+        "%s 不可用：%s" to "%s unavailable: %s",
+        "显示" to "Show",
+        "隐藏" to "Hide",
+        "OpenAI 兼容：直接 POST {baseUrl}/audio/speech，拿回 mp3 播放；长回复按句子分段合成后连续播放；Key 只存本机。" to
+            "OpenAI compatible: POST {baseUrl}/audio/speech returns an mp3 that plays directly; long replies are split into sentences and played back to back. The key stays on this device.",
+
+        // ---- LLM 区：沉浸模式 / 快捷指令条（3.6.0） ----
+        "沉浸" to "Immersive",
+        "退出沉浸" to "Exit immersive",
+        "快捷指令条（LLM 区，输入栏上方）" to "Quick command chips (LLM, above the composer)",
+        "继续" to "Continue",
+        "换个说法" to "Rephrase",
+        "总结上文" to "Summarize",
+        "翻译成英文" to "Translate to English",
+        "扩写上一条" to "Expand",
+        "接着上一条回答继续讲，不要重复已经写过的内容。" to
+            "Continue where your previous answer left off; do not repeat what you have already written.",
+        "把上一条回答换个说法重新讲一遍，意思不变、表达更顺。" to
+            "Restate your previous answer in different words, keeping the meaning and improving the flow.",
+        "用要点总结上一条回答的核心结论。" to
+            "Summarize the key conclusions of your previous answer in bullet points.",
+        "把上一条回答翻译成英文，保留原有结构与细节。" to
+            "Translate your previous answer into English, keeping its structure and detail.",
+        "把上一条回答扩写得更详细，补上例子和过渡，不要改变原意。" to
+            "Expand your previous answer with more detail, examples and transitions, without changing the meaning.",
     )
 }

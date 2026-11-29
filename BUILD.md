@@ -49,8 +49,8 @@ publishes, so keep them in sync with the release:
 
 | Property | Default | Meaning |
 |---|---|---|
-| `-PdlaVersionCode` | `62` | `versionCode` |
-| `-PdlaVersionName` | `26.11.4` | `versionName` |
+| `-PdlaVersionCode` | `66` | `versionCode` |
+| `-PdlaVersionName` | `26.11.12` | `versionName` |
 | `-PappId` | `com.example.chatdemo` | `applicationId` |
 | `-PdlaPythonVersion` | `3.12` | Chaquopy Python version; must match `chaquopy.version` major.minor |
 | `-PdlaBuildPython` | unset (or `DLA_BUILD_PYTHON`) | build-machine interpreter used to compile pyc |
@@ -107,4 +107,4 @@ aapt2 dump badging app-release.apk | head
 apksigner verify --print-certs app-release.apk
 ```
 
-Expected for a published build: `com.example.chatdemo`, `versionCode 62`, `versionName 26.11.4`, signed with the release key.
+Expected for a published build: `com.example.chatdemo`, `versionCode 66`, `versionName 26.11.12`, signed with the release key.
